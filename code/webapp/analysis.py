@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pandas as pd
 from scipy import sparse
-from example_io import load_counts
+from example_io import load_counts, restore_analysis
 from scipy.spatial import cKDTree
 from sklearn.decomposition import PCA
 from sklearn.mixture import GaussianMixture
@@ -16,6 +16,7 @@ from sklearn.metrics import f1_score, accuracy_score
 PROJECT = Path(__file__).resolve().parents[2]
 INPUT = PROJECT / 'data/local_example'
 OUTPUT = PROJECT / 'runs/web_demo'
+restore_analysis(OUTPUT / 'analysis.json')
 PROGRAMS = {
     'proline': ('脯氨酸相关表达', ['PYCR1', 'PYCR2', 'PYCR3', 'ALDH18A1', 'PRODH', 'ALDH4A1', 'OAT']),
     'sulfur': ('活性硫／氧化还原相关表达', ['CBS', 'CTH', 'MPST', 'GOT1', 'GOT2', 'SLC7A11', 'GCLC', 'GCLM', 'GSS', 'SQOR', 'ETHE1', 'TST']),
@@ -171,6 +172,9 @@ def run(progress=print):
                     obs_out['niche_baseline'] = posterior.argmax(axis=1) + 1
                     obs_out['niche_probability'] = posterior.max(axis=1)
                     obs_out.to_csv(f, sep='\t', index_label='cell_id')
+    from spatial_model import attach_cellcharter
+    attach_cellcharter(payload, progress)
+    progress('写出分析结果')
     path = OUTPUT / 'analysis.json'
     temporary = path.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':')), encoding='utf8')

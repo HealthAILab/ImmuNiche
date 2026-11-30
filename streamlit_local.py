@@ -5,6 +5,7 @@ import importlib
 import json
 import os
 import sys
+import tempfile
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -16,7 +17,7 @@ from example_io import load_counts
 from deepseek_agent import Agent, AgentError
 import component_api
 # A live deployment can leave the previous API module in the running process.
-if not hasattr(component_api, 'RequestError'):
+if getattr(component_api, 'API_VERSION', 0) != 2:
     importlib.reload(component_api)
 from component_api import RequestError, bootstrap, route_request
 
@@ -41,7 +42,7 @@ def matrix_for(dataset_id):
 
 
 @st.cache_resource(show_spinner=False)
-def analysis_payload():
+def analysis_payload(revision):
     return bootstrap(False)
 
 
@@ -56,16 +57,20 @@ def main():
     st.set_page_config(page_title='ImmuNiche', page_icon='◈', layout='wide', initial_sidebar_state='collapsed')
     st.markdown('<style>.block-container{padding:0!important;max-width:none!important}[data-testid=stHeader]{background:transparent;height:0}[data-testid=stToolbar],[data-testid=stAppDeployButton],footer{display:none!important}.stMain{padding:0!important}iframe{border:0}</style>', unsafe_allow_html=True)
     service_key = read_service_key()
-    initial = dict(analysis_payload())
+    initial = dict(analysis_payload((OUTPUT / 'analysis.json').stat().st_mtime_ns))
     initial['/api/agent/status'] = {'configured': bool(service_key)}
     ui = components.declare_component('immuniche_local_ui', path=str(ROOT / 'code/webapp/component'))
+    from uploads import UploadStore
+    if 'upload_root' not in st.session_state:
+        st.session_state['upload_root'] = tempfile.mkdtemp(prefix='immuniche-upload-')
+    upload_store = UploadStore(Path(st.session_state['upload_root']))
     request = ui(bootstrap=initial, reply=st.session_state.get('ui_reply'), default=None, key='local_ui')
     if isinstance(request, dict) and request.get('id') and request['id'] != st.session_state.get('ui_processed'):
         try:
-            result = route_request(request, matrix_for, lambda: configured_agent(service_key))
+            result = route_request(request, matrix_for, lambda: configured_agent(service_key), upload_store)
         except AgentError as error:
             result = {'data': {'error': str(error)}}
-        except RequestError as error:
+        except (RequestError, ValueError, KeyError, IndexError) as error:
             result = {'data': {'error': str(error)}, 'status': 400}
         except Exception:
             result = {'data': {'error': '分析服务暂时不可用，请重试。'}, 'status': 500}

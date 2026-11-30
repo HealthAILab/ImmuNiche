@@ -13,3 +13,6 @@ node_modules/
 agent_preview.jpg
 
 data/local_example/scrna_crc/counts.npz
+
+runs/web_demo/analysis.json
+runs/web_demo/analysis.json.tmp

@@ -22,7 +22,7 @@ class AgentTests(unittest.TestCase):
             result = agent.tool('get_gene_stats', {'dataset_id': dataset['id'], 'gene': 'MPST'})
             self.assertEqual(result['measured'], dataset['modality'] == 'scrna')
             if dataset['modality'] == 'spatial':
-                niches = agent.tool('get_niche_summary', {'dataset_id': dataset['id'], 'neighbors': 12, 'clusters': 4})
+                niches = agent.tool('get_niche_summary', {'dataset_id': dataset['id'], 'neighbors': 12, 'clusters': 4, 'method': 'baseline'})
                 self.assertEqual(sum(n['cells'] for n in niches['niches']), dataset['cells'])
                 for niche in niches['niches']:
                     self.assertEqual(sum(niche['neighbor_cell_type_occurrences'].values()), niche['cells'] * 12)

@@ -13,10 +13,13 @@ from scipy import sparse
 from example_io import load_counts
 from analysis import INPUT, OUTPUT, run
 from deepseek_agent import Agent, AgentError
+from uploads import UploadStore
+from screening import CellScreen
 
 STATIC = Path(__file__).resolve().parent / 'static'
-job = {'running': False, 'message': '就绪', 'error': None}
+job = {'running': False, 'message': '就绪', 'error': None, 'stage': 5}
 lock = threading.Lock()
+uploads = UploadStore(INPUT.parent / 'uploads')
 
 @lru_cache(maxsize=3)
 def matrix_for(dataset_id):
@@ -28,9 +31,31 @@ def matrix_for(dataset_id):
 
 agent = Agent(OUTPUT, matrix_for)
 
+
+@lru_cache(maxsize=1)
+def cell_screen():
+    manifest = json.loads((INPUT / 'manifest.json').read_text(encoding='utf8'))
+    item = next(v for v in manifest['datasets'] if v['modality'] == 'scrna')
+    matrix, genes = matrix_for(item['dataset_id'])
+    obs = pd.read_csv(INPUT / item['observations'], sep='\t', dtype=str)
+    return CellScreen(matrix, genes, obs['cell_type_reference'], obs['patient_id'], obs.get('Cell_subtype'))
+
+
+@lru_cache(maxsize=1)
+def niche_explorer(modified):
+    from niche_explorer import NicheExplorer
+    return NicheExplorer(json.loads((OUTPUT / 'analysis.json').read_text(encoding='utf8')))
+
+def update_progress(message):
+    prefixes = ['读取', '按患者验证', '注释与建图', '拟合并应用', '写出分析结果', '分析完成']
+    stage = next((i for i, prefix in enumerate(prefixes) if message.startswith(prefix)), job['stage'])
+    job.update(message=message, stage=stage)
+
+
 def rebuild():
     try:
-        run(lambda message: job.update(message=message))
+        run(update_progress)
+        niche_explorer.cache_clear()
         job.update(message='基线分析完成', error=None)
     except Exception:
         traceback.print_exc()
@@ -64,6 +89,63 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(agent.status())
             if url.path == '/api/status':
                 return self.send_json(job)
+            if url.path == '/api/uploads':
+                return self.send_json(uploads.list())
+            if url.path == '/api/cell-types':
+                return self.send_json(cell_screen().taxonomy())
+            if url.path == '/api/spatial-neighborhood':
+                try:
+                    from spatial_model import neighborhood_shells
+                    dataset_id = query.get('dataset', [''])[0]
+                    center, depth = int(query.get('cell', ['0'])[0]), int(query.get('depth', ['3'])[0])
+                    if depth not in [1,2,3]:
+                        raise ValueError('邻域层数无效')
+                    explorer = niche_explorer((OUTPUT / 'analysis.json').stat().st_mtime_ns)
+                    graph = explorer.graphs[dataset_id]
+                    shells = neighborhood_shells(graph, center, 3)
+                    dataset = explorer.spatial[dataset_id]
+                    levels = {cell: layer for layer, cells in enumerate(shells) for cell in cells}
+                    selected = sorted(cell for cell, layer in levels.items() if layer <= depth)
+                    subgraph = graph[selected][:, selected].tocoo()
+                    edges = [[selected[a], selected[b]] for a, b in zip(subgraph.row, subgraph.col) if a < b]
+                    features = np.load(OUTPUT/f'models/spatial/{dataset_id}_layer3.npy', mmap_mode='r')
+                    self.send_json(dict(dataset=dataset_id, center=center, cell_id=dataset['cell_ids'][center], depth=depth,
+                                        shells=[dict(layer=i, indices=cells, count=len(cells), used=i<=depth,
+                                                     mean_latent=np.asarray(features[center, i*10:(i+1)*10]).round(4).tolist()) for i,cells in enumerate(shells)],
+                                        edges=edges, feature_dimensions=(depth+1)*10,
+                                        graph='Delaunay；边长99百分位阈值裁剪'))
+                    return
+                except (ValueError, KeyError, IndexError) as error:
+                    return self.send_json({'error': str(error)})
+            if url.path in ['/api/niches', '/api/niche-shapes', '/api/niche-conditions', '/api/research-candidates']:
+                try:
+                    dataset_id = query.get('dataset', [''])[0]
+                    method = query.get('method', ['multiscale'])[0]
+                    depth, k = int(query.get('depth', ['3'])[0]), int(query.get('clusters', ['4'])[0])
+                    if method not in ('multiscale', 'baseline') or depth not in ([1, 2, 3] if method == 'multiscale' else [12, 24]):
+                        raise ValueError('空间方法或邻域范围无效')
+                    explorer = niche_explorer((OUTPUT / 'analysis.json').stat().st_mtime_ns)
+                    if url.path == '/api/niche-conditions':
+                        return self.send_json(explorer.compare_conditions(depth, k, method))
+                    if url.path == '/api/niches':
+                        return self.send_json(explorer.summarize(dataset_id, depth, k, method))
+                    niche = int(query.get('niche', ['0'])[0])
+                    if not 0 <= niche < k:
+                        raise ValueError('生态位编号无效')
+                    if url.path == '/api/research-candidates':
+                        return self.send_json(explorer.research(dataset_id, depth, k, niche, query.get('target', ['all'])[0], method))
+                    return self.send_json({'regions': explorer.shapes(dataset_id, depth, k, niche, method),
+                                           'method': '自适应α边界，去除面积小于10%的孔洞；最少10细胞连通区；最长边512像素骨架、短枝阈值5%，骨架去环后求主路径占比。'})
+                except (ValueError, KeyError) as error:
+                    return self.send_json({'error': str(error)})
+            if url.path == '/api/screen':
+                try:
+                    return self.send_json(cell_screen().screen(
+                        query.get('type', ['Myeloids'])[0], query.get('program', ['all'])[0],
+                        query.get('patient', ['all'])[0], float(query.get('positive', ['.25'])[0]),
+                        float(query.get('delta', ['.25'])[0]), query.get('consistent', ['0'])[0] == '1'))
+                except ValueError as error:
+                    return self.send_json({'error': str(error)})
             if url.path == '/api/analysis':
                 path = OUTPUT / 'analysis.json'
                 if not path.exists():
@@ -85,6 +167,19 @@ class Handler(SimpleHTTPRequestHandler):
             if url.path == '/api/export':
                 dataset_id = query.get('dataset', [''])[0]
                 matrix_for(dataset_id)
+                if 'method' in query:
+                    payload = json.loads((OUTPUT / 'analysis.json').read_text(encoding='utf8'))
+                    dataset = next(d for d in payload['datasets'] if d['id'] == dataset_id)
+                    method = query['method'][0]
+                    key = f"{query.get('layers', ['3'])[0]}_{query.get('clusters', ['4'])[0]}" if method == 'multiscale' else f"{query.get('neighbors', ['12'])[0]}_{query.get('clusters', ['4'])[0]}"
+                    model = dataset.get('cellcharter_models' if method == 'multiscale' else 'niche_models', {}).get(key)
+                    if method not in ('multiscale', 'baseline') or model is None:
+                        return self.send_error(400, 'Invalid spatial model')
+                    frame = pd.DataFrame(dict(cell_id=dataset['cell_ids'], x=[xy[0] for xy in dataset['coords']],
+                                              y=[xy[1] for xy in dataset['coords']], cell_type=dataset['labels'],
+                                              niche=np.asarray(model['labels']) + 1, niche_probability=model['support'],
+                                              method='multiscale_pca' if method == 'multiscale' else 'composition_baseline'))
+                    return self.send_bytes(frame.to_csv(sep='\t', index=False).encode(), 'text/tab-separated-values; charset=utf-8', 'spatial_annotations.tsv')
                 path = OUTPUT / f'{dataset_id}_annotations.tsv'
                 return self.send_bytes(path.read_bytes(), 'text/tab-separated-values; charset=utf-8', 'annotations.tsv')
         except KeyError:
@@ -98,7 +193,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
-        if route not in ['/api/rebuild', '/api/agent/chat']:
+        if route not in ['/api/rebuild', '/api/agent/chat', '/api/uploads'] and not route.startswith('/api/uploads/'):
             return self.send_error(404)
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')
@@ -106,6 +201,28 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(403)
         if self.headers.get('X-Requested-With') != 'NicheLab':
             return self.send_error(403)
+        if route == '/api/uploads' or route.startswith('/api/uploads/'):
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                parts = route.strip('/').split('/')
+                if route == '/api/uploads':
+                    if not 0 < length <= 4096:
+                        raise ValueError('上传信息格式无效')
+                    body = json.loads(self.rfile.read(length))
+                    if not isinstance(body, dict):
+                        raise ValueError('上传信息格式无效')
+                    result = uploads.create(body)
+                elif len(parts) == 4 and parts[3] == 'complete':
+                    result = uploads.complete(parts[2])
+                elif len(parts) == 4:
+                    result = uploads.receive(parts[2], parts[3], self.rfile, length)
+                else:
+                    return self.send_error(404)
+                return self.send_json(result)
+            except (ValueError, TypeError) as error:
+                return self.send_json({'error': str(error)})
+            except Exception:
+                return self.send_json({'error': '上传保存失败，请检查文件后重试'})
         if route.startswith('/api/agent/'):
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -126,7 +243,7 @@ class Handler(SimpleHTTPRequestHandler):
         with lock:
             if job['running']:
                 return self.send_json(job)
-            job.update(running=True, message='开始读取示例数据', error=None)
+            job.update(running=True, message='开始读取示例数据', error=None, stage=0)
             threading.Thread(target=rebuild, daemon=True).start()
         self.send_json(job)
 

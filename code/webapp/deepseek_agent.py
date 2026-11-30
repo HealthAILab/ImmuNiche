@@ -15,7 +15,7 @@ SYSTEM = '''你是 ImmuNiche 科研助手，用中文简洁回答。先查询本
 中心细胞组成与邻域细胞组成分别解读；细胞组成不能直接证明组织边界、浸润、因果或功能。
 生态位生物学名称作为候选命名，依照查询到的组成与表达结果说明依据。
 这是肠癌开发子集：单细胞与空间来自不同队列。空间细胞类型为映射结果，Myeloids表示髓系。
-当前生态位是邻域特征GMM基线，GNN尚未训练。表达评分不能当作代谢物、通量或修饰实测。
+空间模型包含多尺度空间建模与邻域组成基线，按网页当前选项查询和解读。多尺度方法使用scVI计数模型与按样本批次校正、Delaunay空间图、多层邻域均值和GMM。表达评分不能当作代谢物、通量或修饰实测。
 明确区分已查询的结果与后续建议。缺测基因不能描述为零表达。只操作提供的只读工具。'''
 
 
@@ -52,7 +52,18 @@ TOOLS = [definition('get_overview', '查询全部数据集、细胞组成、验�
          definition('get_program_summary', '查询程序基因覆盖及细胞类型表达评分', DATASET, ['dataset_id']),
          definition('get_niche_summary', '查询GMM生态位大小及中心细胞类型组成',
                     {**DATASET, 'neighbors': {'type': 'integer', 'enum': [12, 24]},
-                     'clusters': {'type': 'integer', 'enum': [3, 4, 5, 6]}}, ['dataset_id', 'neighbors', 'clusters'])]
+                     'clusters': {'type': 'integer', 'enum': list(range(3, 11))},
+                     'method': {'type': 'string', 'enum': ['multiscale', 'baseline']},
+                     'layers': {'type': 'integer', 'enum': [1, 2, 3]}}, ['dataset_id', 'clusters']),
+         definition('get_niche_candidates', '查询目标细胞在各生态位的富集、邻近细胞、候选基因、样本分布及映射验证',
+                    {**DATASET, 'layers': {'type': 'integer', 'enum': [1,2,3]}, 'clusters': {'type': 'integer'}, 'target': {'type': 'string'}}, ['dataset_id','layers','clusters','target']),
+         definition('get_niche_regions', '查询某生态位连通区域的边界形态指标，生态位编号从1开始',
+                    {**DATASET, 'layers': {'type': 'integer', 'enum': [1,2,3]}, 'clusters': {'type': 'integer'}, 'niche': {'type': 'integer'}}, ['dataset_id','layers','clusters','niche']),
+         definition('get_research_evidence', '查询候选基因的空间状态差异、区域内细胞特异性、空间样本同向性及单细胞类别表达支持；生态位编号从1开始',
+                    {**DATASET, 'layers': {'type': 'integer', 'enum': [1,2,3]}, 'neighbors': {'type': 'integer', 'enum': [12,24]},
+                     'clusters': {'type': 'integer'}, 'niche': {'type': 'integer'}, 'target': {'type': 'string'},
+                     'gene': {'type': 'string'}, 'method': {'type': 'string', 'enum': ['multiscale','baseline']}},
+                    ['dataset_id','layers','clusters','niche','target','gene'])]
 
 
 class Agent:
@@ -88,7 +99,8 @@ class Agent:
     def tool(self, name, args):
         data = json.loads((self.output / 'analysis.json').read_text(encoding='utf8'))
         if name == 'get_overview':
-            return {**{k: data[k] for k in ['shared_genes', 'validation', 'gnn_status', 'methods']},
+            return {**{k: data[k] for k in ['shared_genes', 'validation', 'gnn_status']},
+                    'methods': {('multiscale' if k == 'cellcharter' else k): v for k, v in data['methods'].items()},
                     'datasets': [{k: d[k] for k in ['id', 'modality', 'cells', 'genes', 'type_counts']} for d in data['datasets']]}
         dataset = next((d for d in data['datasets'] if d['id'] == args.get('dataset_id')), None)
         if dataset is None:
@@ -107,20 +119,63 @@ class Agent:
         if name == 'get_program_summary':
             return {k: dataset[k] for k in ['id', 'coverage', 'score_summary']}
         if name == 'get_niche_summary':
-            neighbors, clusters = args.get('neighbors'), args.get('clusters')
-            if neighbors not in [12, 24] or clusters not in [3, 4, 5, 6]:
-                raise AgentError('请选择12或24近邻、3至6个生态位。')
-            model = dataset.get('niche_models', {}).get(f'{neighbors}_{clusters}')
+            neighbors, clusters = args.get('neighbors', 12), args.get('clusters')
+            method = args.get('method', 'multiscale' if dataset.get('cellcharter_models') else 'baseline')
+            layers = args.get('layers', 3)
+            if method not in ['multiscale', 'baseline'] or layers not in [1, 2, 3]:
+                raise AgentError('空间模型或邻域层数无效。')
+            if neighbors not in [12, 24] or clusters not in range(3, 11):
+                raise AgentError('请选择12或24近邻、当前已拟合的生态位数。')
+            model = dataset.get('cellcharter_models' if method == 'multiscale' else 'niche_models', {}).get(f'{layers}_{clusters}' if method == 'multiscale' else f'{neighbors}_{clusters}')
             if model is None:
                 raise AgentError('该数据集没有空间生态位结果。')
-            neighbor_indices = cKDTree(dataset['coords']).query(dataset['coords'], k=neighbors + 1)[1][:, 1:]
-            return {'dataset_id': dataset['id'], 'method': 'GMM baseline', 'converged': model['converged'],
-                    'neighbors': neighbors, 'clusters': clusters,
-                    'niches': [{'niche': n + 1, 'cells': model['labels'].count(n),
-                                'center_cell_types': dict(Counter(t for t, label in zip(dataset['labels'], model['labels']) if label == n)),
-                                'neighbor_cell_type_occurrences': dict(Counter(dataset['labels'][j] for i, label in enumerate(model['labels']) if label == n for j in neighbor_indices[i])),
-                                'neighbor_count_note': '邻居出现次数，重复邻居按各中心分别计数'}
-                               for n in range(clusters)]}
+            result = {'dataset_id': dataset['id'], 'method': '多尺度空间建模' if method == 'multiscale' else '邻域组成基线',
+                      'converged': model['converged'], 'clusters': clusters,
+                      'layers': layers if method == 'multiscale' else None,
+                      'neighbors': neighbors if method == 'baseline' else None,
+                      'train_sample': model['train_sample'],
+                      'niches': [{'niche': n + 1, 'cells': model['labels'].count(n),
+                                  'center_cell_types': dict(Counter(t for t, label in zip(dataset.get('fine_labels', dataset['labels']), model['labels']) if label == n))}
+                                 for n in range(clusters)]}
+            if method == 'baseline':
+                neighbor_indices = cKDTree(dataset['coords']).query(dataset['coords'], k=neighbors + 1)[1][:, 1:]
+                for n, niche in enumerate(result['niches']):
+                    niche['neighbor_cell_type_occurrences'] = dict(Counter(dataset['labels'][j] for i, label in enumerate(model['labels']) if label == n for j in neighbor_indices[i]))
+                result['neighbor_count_note'] = '邻居出现次数，重复邻居按各中心分别计数'
+            return result
+        if name == 'get_research_evidence':
+            from niche_explorer import NicheExplorer
+            method, k, n = args.get('method', 'multiscale'), args.get('clusters'), args.get('niche')
+            depth = args.get('layers') if method == 'multiscale' else args.get('neighbors', 12)
+            if method not in ['multiscale','baseline'] or not isinstance(k,int) or not 3 <= k <= 10 or not isinstance(n,int) or not 1 <= n <= k:
+                raise AgentError('候选证据参数无效。')
+            if depth not in ([1,2,3] if method == 'multiscale' else [12,24]):
+                raise AgentError('邻域范围无效。')
+            explorer = NicheExplorer(data)
+            result = explorer.research(dataset['id'], depth, k, n-1, args.get('target'), method)
+            rows = [row for row in result['genes'] if row['gene'] == args.get('gene')]
+            return {**{key:value for key,value in result.items() if key != 'genes'}, 'niche': n, 'gene_evidence': rows,
+                    'comparison_scope': '空间同向性比较同类细胞跨生态位表达；单细胞支持比较目标类别与其他类别表达。'}
+        if name in ['get_niche_candidates', 'get_niche_regions']:
+            from niche_explorer import NicheExplorer
+            layers, clusters = args.get('layers'), args.get('clusters')
+            if layers not in [1,2,3] or clusters not in range(3,11):
+                raise AgentError('模型参数无效。')
+            explorer = NicheExplorer(data)
+            if name == 'get_niche_regions':
+                niche = args.get('niche')
+                if not isinstance(niche, int) or not 1 <= niche <= clusters:
+                    raise AgentError('生态位编号无效。')
+                return {'niche': niche, 'regions': [{k:v for k,v in region.items() if k not in ['indices','boundary','holes']} for region in explorer.shapes(dataset['id'],layers,clusters,niche-1)]}
+            target = args.get('target')
+            summary = explorer.summarize(dataset['id'], layers, clusters)
+            if target not in [item['key'] for item in summary['targets']]:
+                raise AgentError('请使用数据中已有的目标细胞类别。')
+            return {'target': target, 'mapping_validation': data.get('fine_mapping',{}),
+                    'niches': [dict(niche=row['niche']+1, name=row['name'], cells=row['cells'],
+                                    target_cells=row['composition'].get(target,0), enrichment=row['enrichment'].get(target,0),
+                                    target_neighbors=row['target_neighbors'].get(target,{}),
+                                    target_genes=row['target_markers'].get(target,[]), samples=row['samples']) for row in summary['rows']]}
         raise AgentError('工具不存在。')
 
     def chat(self, message, history=None, model='', context=None, language='zh'):
@@ -138,8 +193,8 @@ class Agent:
         if isinstance(context, dict):
             overview = self.tool('get_overview', {})
             ids = [d['id'] for d in overview['datasets']]
-            if context.get('dataset_id') in ids and context.get('neighbors') in [12, 24] and context.get('clusters') in [3, 4, 5, 6]:
-                messages.append({'role': 'system', 'content': '网页当前选择的空间模型：' + json.dumps({k: context[k] for k in ['dataset_id', 'neighbors', 'clusters']}, ensure_ascii=False) + '。用户未指定参数时优先解读此模型。'})
+            if context.get('dataset_id') in ids and context.get('neighbors') in [12, 24] and context.get('clusters') in range(3,11):
+                messages.append({'role': 'system', 'content': '网页当前选择的空间模型：' + json.dumps({k: context[k] for k in ['dataset_id', 'neighbors', 'clusters', 'method', 'layers', 'target', 'niche', 'gene'] if k in context}, ensure_ascii=False) + '。用户未指定参数时优先解读此模型。'})
         if not isinstance(history, list):
             raise AgentError('会话格式无效。')
         for item in history[-8:]:
