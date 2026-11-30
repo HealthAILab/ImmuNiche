@@ -84,7 +84,7 @@
     "空间环境":"Spatial environment",
     "待验证的问题":"Question for validation",
     "查看表达位置":"View spatial expression",
-    "请助手解读":"Ask the assistant",
+    "请智能体解读":"Ask the assistant",
     "移出清单":"Remove from shortlist",
     "查看候选证据后，加入研究清单。":"Review the evidence and add candidates to your shortlist.",
     "区域代表基因与映射依据":"Regional markers and mapping evidence",
@@ -276,7 +276,7 @@
     '验证来自按细胞类型抽样的开发子集。空间映射显示分类支持度；髓系细胞进一步划分巨噬细胞状态将在下一阶段接入。':'Validation uses a cell-type-stratified development subset. Spatial mapping reports classification support; finer macrophage states are planned.',
     '解读模型结果，解释生态位特征与样本差异。':'Interpret model results, niche features and sample differences.','待启用':'Not configured','已就绪':'Ready','分析对话':'Research conversation','结合当前空间模型解读，支持连续追问与查询依据。':'Interpret the selected spatial model with follow-up questions and query evidence.',
     '新对话':'New conversation','解读当前模型的生态位特征':'Interpret the selected niche model','比较两个空间样本的生态位细胞组成':'Compare niche composition across the two samples','结合 PYCR1 和 MPST 表达解读模型结果':'Interpret results using PYCR1 and MPST expression',
-    '输入研究问题…':'Ask a research question…','发送问题':'Send question','你':'You','ImmuNiche 助手':'ImmuNiche assistant','服务配置完成后即可开始分析。':'The assistant will be available after server configuration.','正在查询与分析…':'Querying and interpreting results…',
+    '输入研究问题…':'Ask a research question…','发送问题':'Send question','你':'You','ImmuNiche 智能体':'ImmuNiche assistant','服务配置完成后即可开始分析。':'The assistant will be available after server configuration.','正在查询与分析…':'Querying and interpreting results…',
     '正在读取真实分析结果':'Loading analysis results','连接本机示例数据与结果文件…':'Reading example inputs and computed outputs…','细胞ID':'Cell ID','映射类型':'Mapped type','映射支持度':'Mapping support','生态位':'Niche','归属概率':'Membership probability','空间坐标':'Coordinates',
     '计数':'Counts','阳性细胞':'Positive cells','所有细胞类型保留':'All cell types retained','模型已收敛':'Model converged','模型未收敛':'Model not converged','下载失败':'Download failed'
   };

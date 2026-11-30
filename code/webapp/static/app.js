@@ -243,7 +243,36 @@ $('rebuild').onclick=async()=>{try{const status=await getJSON('/api/rebuild',{me
 let agentHistory=[],agentReady=false;
 function agentStatus(status){agentReady=status.configured;$('agentStatus').textContent=agentReady?'已就绪':'待启用';$('agentSend').disabled=!agentReady;if(!agentReady)$('agentNotice').textContent='服务配置完成后即可开始分析。';}
 async function agentPost(route,body={}){const result=await getJSON(`/api/agent/${route}`,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'NicheLab'},body:JSON.stringify({...body,language:window.NicheI18n?.language||'zh'})});if(result.error)throw new Error(result.error);return result;}
-function agentBubble(role,text,trace=[]){const el=document.createElement('div');el.className=`agent-message ${role}`;const heading=document.createElement('strong');heading.textContent=role==='user'?'你':'ImmuNiche 助手';const content=document.createElement('div');content.className='agent-text';content.textContent=text;el.append(heading,content);if(trace.length){const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=`查询记录 · ${trace.length} 次`;pre.textContent=JSON.stringify(trace,null,2);details.append(summary,pre);el.append(details);}$('agentMessages').append(el);el.scrollIntoView({block:'nearest'});}
+function renderAgentMarkdown(text){
+  const inline=value=>{
+    const codes=[];
+    let escaped=esc(value).replace(/`([^`]+)`/g,(_,code)=>`\u0000${codes.push(`<code>${code}</code>`)-1}\u0000`);
+    escaped=escaped.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+    return escaped.replace(/\u0000(\d+)\u0000/g,(_,index)=>codes[Number(index)]);
+  };
+  const html=[];let paragraph=[],list=null,code=null;
+  const flush=()=>{if(paragraph.length){html.push(`<p>${paragraph.map(inline).join('<br>')}</p>`);paragraph=[];}};
+  const closeList=()=>{if(list){html.push(`</${list}>`);list=null;}};
+  for(const line of String(text).replace(/\r\n?/g,'\n').split('\n')){
+    if(/^\s*```/.test(line)){
+      flush();closeList();
+      if(code===null)code=[];else{html.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);code=null;}
+      continue;
+    }
+    if(code!==null){code.push(line);continue;}
+    if(!line.trim()){flush();closeList();continue;}
+    const heading=line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*$/);
+    if(heading){flush();closeList();const level=heading[1].length;html.push(`<h${level}>${inline(heading[2])}</h${level}>`);continue;}
+    const item=line.match(/^\s*(?:([-+*])\s+|(\d+)[.)]\s+)(.+)$/);
+    if(item){flush();const kind=item[1]?'ul':'ol';if(list!==kind){closeList();list=kind;html.push(kind==='ol'?`<ol start="${Number(item[2])}">`:'<ul>');}html.push(`<li>${inline(item[3])}</li>`);continue;}
+    closeList();
+    if(/^\s*>\s?/.test(line)){flush();html.push(`<blockquote>${inline(line.replace(/^\s*>\s?/,''))}</blockquote>`);continue;}
+    paragraph.push(line);
+  }
+  flush();closeList();if(code!==null)html.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+  return html.join('');
+}
+function agentBubble(role,text,trace=[]){const el=document.createElement('div');el.className=`agent-message ${role}`;const heading=document.createElement('strong');heading.textContent=role==='user'?'你':'ImmuNiche 智能体';const content=document.createElement('div');content.className='agent-text';if(role==='assistant')content.innerHTML=renderAgentMarkdown(text);else content.textContent=text;el.append(heading,content);if(trace.length){const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=`查询记录 · ${trace.length} 次`;pre.textContent=JSON.stringify(trace,null,2);details.append(summary,pre);el.append(details);}$('agentMessages').append(el);el.scrollIntoView({block:'nearest'});}
 $('agentNew').onclick=()=>{agentHistory=[];$('agentMessages').replaceChildren();};
 $('agentChat').onsubmit=async event=>{event.preventDefault();if(!agentReady)return;const question=$('agentQuestion').value.trim();if(!question)return;const historySnapshot=agentHistory.slice();agentBubble('user',question);$('agentQuestion').value='';$('agentSend').disabled=true;$('agentNotice').textContent='正在查询与分析…';try{const result=await agentPost('chat',{message:question,history:historySnapshot,context:{dataset_id:spatial.id,gene:selectedResearchGene||'',target:$('nicheTarget').value,niche:nicheFilter+1,method:$('spatialMethod').value,layers:Number($('spatialLayers').value),neighbors:Number($('neighbors').value),clusters:Number($('clusters').value)}});agentBubble('assistant',result.answer,result.trace);agentHistory=[...historySnapshot,{role:'user',content:question},{role:'assistant',content:result.answer}].slice(-8);$('agentNotice').textContent=`已完成 · ${result.trace.length} 次工具查询`;}catch(error){agentBubble('assistant',error.message);$('agentNotice').textContent=error.message;}finally{$('agentSend').disabled=!agentReady;}};
 $('agentPrompts').querySelectorAll('button').forEach(button=>button.onclick=()=>{$('agentQuestion').value=button.textContent;$('agentQuestion').focus();});
