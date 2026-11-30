@@ -217,7 +217,7 @@ async function load(){
   renderOverview();barList(reference.type_counts,$('referenceComposition'));renderMethods();
   try{$('manifestText').textContent=JSON.stringify(await getJSON('/api/manifest'),null,2);}catch(error){$('manifestText').textContent=error.message;}
   try{updatePipelines(await getJSON('/api/status'));if(runStatus.running&&!polling)polling=setInterval(checkJob,1200);}catch{}
-  await refreshUploads();
+  refreshUploads();
   $('screenPatient').innerHTML='<option value="all">全部患者</option>'+[...new Set(reference.patients)].map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('');
   if(selectedCellType)await refreshCellScreen();
   $('loading').hidden=true;$('app').hidden=false;showPage(activePage);

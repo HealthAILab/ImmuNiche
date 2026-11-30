@@ -7,7 +7,7 @@ import pandas as pd
 from urllib.parse import parse_qs, urlsplit
 from analysis import INPUT, OUTPUT
 
-API_VERSION = 2
+API_VERSION = 3
 
 
 @lru_cache(maxsize=1)
@@ -39,6 +39,33 @@ def bootstrap(configured):
         '/api/agent/status': {'configured': bool(configured)},
         '/api/status': {'running': False, 'message': '分析完成', 'error': None, 'stage': 5},
     }
+
+
+@lru_cache(maxsize=1)
+def taxonomy_metadata():
+    from screening import MYELOID_GROUPS
+    manifest = json.loads((INPUT / 'manifest.json').read_text(encoding='utf8'))
+    item = next(item for item in manifest['datasets'] if item['modality'] == 'scrna')
+    obs = pd.read_csv(INPUT / item['observations'], sep='\t', dtype=str)
+    rows = []
+    for key, (name, states) in MYELOID_GROUPS.items():
+        count = int(((obs['cell_type_reference'] == 'Myeloids') & obs['Cell_subtype'].isin(states)).sum())
+        if count:
+            rows.append(dict(key=key, name=name, parent='Myeloids', count=count))
+    return rows
+
+
+def bootstrap_transfer(configured):
+    """Send one compressed analysis plus small startup routes, only on request."""
+    import gzip
+    archive = OUTPUT / 'analysis.json.gz'
+    compressed = archive.read_bytes() if archive.exists() else gzip.compress((OUTPUT / 'analysis.json').read_bytes())
+    return {'analysis_gzip_base64': base64.b64encode(compressed).decode('ascii'), 'routes': {
+        '/api/manifest': json.loads((INPUT / 'manifest.json').read_text(encoding='utf8')),
+        '/api/agent/status': {'configured': bool(configured)},
+        '/api/status': {'running': False, 'message': '分析完成', 'error': None, 'stage': 5},
+        '/api/cell-types': taxonomy_metadata(),
+    }}
 
 
 def route_request(request, matrix_for, get_agent, upload_store=None):
@@ -74,7 +101,7 @@ def route_request(request, matrix_for, get_agent, upload_store=None):
     if url.path == '/api/uploads':
         return {'data': upload_store.list() if upload_store is not None else []}
     if url.path == '/api/cell-types':
-        return {'data': cell_screen().taxonomy()}
+        return {'data': taxonomy_metadata()}
     if url.path == '/api/screen':
         return {'data': cell_screen().screen(params.get('type', ['Myeloids'])[0], params.get('program', ['all'])[0],
             params.get('patient', ['all'])[0], float(params.get('positive', ['.25'])[0]),
