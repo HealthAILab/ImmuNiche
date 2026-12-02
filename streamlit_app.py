@@ -1,3 +1,3 @@
-from streamlit_local import main
+from streamlit_reference import main
 
 main()
