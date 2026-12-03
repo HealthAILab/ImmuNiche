@@ -70,9 +70,16 @@ class ReferenceService:
                 raise ValueError('请选择200、500或1000 μm视野')
             plot.update(plot['views'][str(width)])
         plot.pop('views', None)
+        if plot.get('panel_urls'):
+            plot.pop('abundance_url', None)
         for key in ('architecture_url', 'abundance_url'):
+            if key not in plot:
+                continue
             path = ROOT / 'code/reference_ui' / plot[key]
             plot[key] = 'data:image/png;base64,' + base64.b64encode(path.read_bytes()).decode()
+        for key in ('panel_urls', 'relative_panel_urls'):
+            plot[key] = {name: 'data:image/png;base64,' + base64.b64encode((ROOT / 'code/reference_ui' / path).read_bytes()).decode()
+                         for name, path in plot.get(key, {}).items()}
         return plot
 
     def neighborhood(self, dataset, center, radius=50):

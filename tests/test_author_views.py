@@ -31,7 +31,10 @@ class AuthorViewTests(unittest.TestCase):
     def test_figures_and_three_zoom_levels(self):
         for mode in ('spatial', 'recover'):
             plot = self.request('staining', mode)
-            self.assertEqual(plot['revision'], 6)
+            self.assertEqual(plot['revision'], 8)
+            self.assertEqual(plot['abundance_method']['min_cells'], 5)
+            self.assertEqual(plot['abundance_method']['smoothing_neighbors'], 7)
+            self.assertEqual(plot['abundance_method']['denominator'], 'SE-assigned cells only')
             for width in (200, 500, 1000):
                 request = dict(method='POST', url='/api/official/staining', body=json.dumps(dict(dataset='crc2_official', mode=mode, width=width)))
                 selected = self.service.route(request, lambda: None)
@@ -39,6 +42,10 @@ class AuthorViewTests(unittest.TestCase):
                 image = selected['architecture_url']
                 self.assertTrue(image.startswith('data:image/png;base64,'))
                 self.assertTrue(base64.b64decode(image.split(',', 1)[1]).startswith(b'\x89PNG'))
+                self.assertEqual(len(selected['panel_urls']), 9)
+                self.assertEqual(len(selected['relative_panel_urls']), 9)
+                for panel in selected['relative_panel_urls'].values():
+                    self.assertTrue(base64.b64decode(panel.split(',', 1)[1]).startswith(b'\x89PNG'))
 
     def test_agent_queries_real_region_reference_composition(self):
         assistant = OfficialAssistant(self.service, None)

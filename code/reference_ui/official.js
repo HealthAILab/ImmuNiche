@@ -88,6 +88,25 @@ function drawCorrespondence(info,followMain=true){
   $('regionReferenceLabels').textContent=[...values].sort((a,b)=>b[1]-a[1]).map(([name,value])=>`${name} ${(value*100).toFixed(1)}%`).join(' · ');
   $('correspondenceRegion').onchange=()=>drawCorrespondence(info,false);
 }
+const selectedHeatmapSEs={};
+function drawSEHeatmaps(info){
+  const method=info.abundance_method,names=method?.se_names||[],available=names.length>0;
+  $('seHeatmaps').hidden=!available;$('authorAbundance').hidden=available;
+  if(!available)return;
+  const mode=info.mode||state().mode,relative=$('seHeatmapScale').value==='relative';
+  $('seScaleHigh').textContent=relative?t('高','High'):'1';
+  $('seScaleCaption').textContent=relative?t('每种SE按全片最大丰度缩放','Each SE scaled to its tissue-wide maximum'):t('实际丰度：共用0–1色阶','Absolute abundance: shared 0–1 scale');
+  const defaults=mode==='recover'?['SE1','SE7','SE9']:names.slice(0,3);
+  const selected=selectedHeatmapSEs[mode]||defaults;selectedHeatmapSEs[mode]=selected;
+  for(let i=0;i<3;i++){
+    const control=$('seHeatmapSelect'+i),name=names.includes(selected[i])?selected[i]:names[i%names.length];selected[i]=name;
+    control.innerHTML=names.map(se=>`<option value="${esc(se)}">${esc(nicheLabel(se))}</option>`).join('');control.value=name;
+    $('seHeatmapImage'+i).src=(relative?info.relative_panel_urls:info.panel_urls)?.[name]||('/api/official/staining?'+new URLSearchParams({dataset:source.id,mode,key:info.key,image:'abundance_'+(relative?'relative_':'')+name+'.png'}));
+    $('seHeatmapImage'+i).title=name+' · '+t('全片最高丰度','Tissue-wide maximum abundance')+' '+Number(method.relative_maxima?.[name]||0).toFixed(3);
+    control.onchange=()=>{selected[i]=control.value;drawSEHeatmaps(info);};
+  }
+  $('seHeatmapMethod').textContent=`${info.width} × ${info.width} μm · ${method.roi_spots} ${t('个有效空间点','valid spatial spots')} · ${t('仅纳入已分配细胞；50 μm邻域；自身与6个近邻平均','Assigned cells only; 50 μm radius; mean of self and 6 nearest spots')}`;
+}
 function showAuthorStaining(info){
   authorPlotInfo=info;if(info.ready)$('stainWindowSize').value=String(info.width);
   $('authorStainContent').hidden=!info.ready;$('authorStainPdf').hidden=!info.ready;
@@ -96,10 +115,11 @@ function showAuthorStaining(info){
   const recover=(info.mode||state().mode)==='recover';
   $('authorStainTitle').textContent=recover?t('参考生态型全景与局部对照','Reference ecotype architecture'):t('空间区域全景与局部对照','Spatial-region architecture');
   $('authorStainCaption').textContent=recover?t('左上为全景定位；右上为选区参考SE，左下为距推断肿瘤边界的距离，右下为细胞类型。','Top left: tissue overview; top right: reference SEs; bottom left: inferred margin distance; bottom right: cell types.'):t('左上为全景定位；右上为选区空间区域，左下为距推断肿瘤边界的距离，右下为细胞类型。','Top left: tissue overview; top right: spatial regions; bottom left: inferred margin distance; bottom right: cell types.');
-  $('authorAbundanceTitle').textContent=recover?t('参考SE1–SE9邻域丰度','Reference SE1–SE9 neighborhood abundance'):t('空间区域邻域丰度','Spatial-region neighborhood abundance');
-  $('authorAbundanceCaption').textContent=recover?t('按参考模型恢复结果计算50 μm邻域丰度。','50 μm neighborhood abundance of reference model assignments.'):t('按空间区域标签计算50 μm邻域丰度。','50 μm neighborhood abundance of discovered regions.');
+  $('authorAbundanceTitle').textContent=recover?t('局部SE丰度对照','Local SE abundance'):t('局部空间区域丰度对照','Local spatial-region abundance');
+  $('authorAbundanceCaption').textContent=t('每列可选择一种类型；三图显示同一选区，可切换相对富集与实际丰度。','Select a type in each column; all three panels share one ROI. Switch between relative enrichment and absolute abundance.');
   $('authorArchitecture').src=info.architecture_url||('/api/official/staining?'+q('architecture.png'));
-  $('authorAbundance').src=info.abundance_url||('/api/official/staining?'+q('abundance.png'));
+  if(!info.abundance_method)$('authorAbundance').src=info.abundance_url||('/api/official/staining?'+q('abundance.png'));
+  drawSEHeatmaps(info);
   $('authorStainPdf').href=info.pdf_url||('/api/official/staining?'+q('architecture.pdf'));
   $('renderAuthorStain').hidden=Boolean(info.precomputed);$('authorAnnotation').textContent=info.annotation;drawCorrespondence(info);
   $('authorColorLegend').innerHTML=['SE','CellType'].map(category=>`<strong>${category==='SE'?t('空间区域','Spatial regions'):t('细胞类型','Cell types')}</strong>`+(info.colors||[]).filter(row=>row.category===category).map(row=>`<span><i style="background:${esc(row.color)}"></i>${esc(category==='SE'?nicheLabel(row.label):typeLabel(row.label))}</span>`).join('')).join('<span style="flex-basis:100%"></span>');
@@ -113,6 +133,7 @@ $('renderAuthorStain').onclick=async()=>{
   if(!source)return;const context=state(),dataset=source.id;$('renderAuthorStain').disabled=true;$('authorStainStatus').textContent=t('作者绘图函数计算中…','Running the author plotting function…');
   try{const info=await api('/api/official/staining',{...context,center,width:Number($('stainWindowSize').value)});if(source?.id===dataset&&state().mode===context.mode)showAuthorStaining(info);}catch(error){$('authorStainStatus').textContent=error.message;}finally{$('renderAuthorStain').disabled=false;}
 };
+$('seHeatmapScale').onchange=()=>{if(authorPlotInfo)drawSEHeatmaps(authorPlotInfo);};
 $('stainWindowSize').onchange=()=>{if(source)$('renderAuthorStain').onclick();};
 function trackJob(context,job){
   const matches=()=>{const current=state();return current.dataset===context.dataset&&current.mode===context.mode&&current.radius===context.radius;};

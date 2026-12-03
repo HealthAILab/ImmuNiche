@@ -39,7 +39,20 @@ def export(base='http://127.0.0.1:8765'):
             filename = f'{mode}_architecture_{width}.png'
             url = base + '/api/official/staining?' + urlencode(dict(dataset=dataset, mode=mode, key=key, image='architecture.png'))
             (ui / 'figures' / filename).write_bytes(urlopen(url, timeout=90).read())
-            metadata['views'][str(width)] = dict(width=width, key=key, architecture_url='figures/' + filename)
+            output = ROOT.parents[1] / 'runs/web_demo' / ('author_staining_regions' if mode=='spatial' else 'author_staining') / dataset / key
+            method = json.loads((output / 'abundance_method.json').read_text(encoding='utf8'))
+            panels = {}
+            relative_panels = {}
+            for se in method['se_names']:
+                for prefix, target in [('', panels), ('relative_', relative_panels)]:
+                    image = f'abundance_{prefix}{se}.png'
+                    filename = f'{mode}_{width}_{image}'
+                    url = base + '/api/official/staining?' + urlencode(dict(dataset=dataset, mode=mode, key=key, image=image))
+                    (ui / 'figures' / filename).write_bytes(urlopen(url, timeout=90).read())
+                    target[se] = 'figures/' + filename
+            metadata['views'][str(width)] = dict(width=width, key=key, architecture_url=f'figures/{mode}_architecture_{width}.png',
+                                                 abundance_method=method, panel_urls=panels, relative_panel_urls=relative_panels)
+        metadata.update(metadata['views'][str(int(metadata['width']))])
         plots[mode] = metadata
 
     # Shared cell coordinates and identifiers are already in the published input bundle.
@@ -57,7 +70,7 @@ def export(base='http://127.0.0.1:8765'):
         shutil.copy2(local / 'static' / name, ui / name)
     html = (ui / 'index.html').read_text(encoding='utf8')
     html = html.replace('href="/', 'href="').replace('src="/', 'src="')
-    html = html.replace('<script src="spatial_canvas', '<script src="bridge.js?v=58"></script><script src="spatial_canvas')
+    html = html.replace('<script src="spatial_canvas', '<script src="bridge.js?v=59"></script><script src="spatial_canvas')
     start, end = html.index('<details'), html.index('</details>') + len('</details>')
     # Inputs and model fitting stay on the local execution page; the public app reads saved results.
     upload = html[start:end]
