@@ -2,7 +2,7 @@
 (() => {
   let initialized=false, current=null, serial=0;
   let resolveBoot;
-  const bootReady=new Promise(resolve=>resolveBoot=resolve),queue=[],pending=new Map();
+  const bootReady=new Promise(resolve=>resolveBoot=resolve),queue=[],pending=new Map(),cache=new Map();
   const session=crypto.randomUUID();
   const post=(type,extra={})=>window.parent.postMessage({isStreamlitMessage:true,type,...extra},'*');
   let heightQueued=false,lastHeight=0;
@@ -30,15 +30,16 @@
   window.fetch=async(url,options={})=>{
     if(typeof url!=='string'||!url.startsWith('/api/'))return nativeFetch(url,options);
     const boot=await bootReady;
+    if((!options.method||options.method==='GET')&&cache.has(url))return response(cache.get(url));
     if((!options.method||options.method==='GET')&&Object.hasOwn(boot,url))return response({data:boot[url]});
-    return new Promise((resolve,reject)=>{const id=`${session}:${++serial}`;const item={request:{id,url,method:options.method||'GET',body:options.body||''},resolve,reject};pending.set(id,item);queue.push(item);pump();});
+    return new Promise((resolve,reject)=>{const id=`${session}:${++serial}`;const item={request:{id,url,method:options.method||'GET',body:options.body||''},resolve,reject};item.cacheUrl=(!options.method||options.method==='GET')?url:null;pending.set(id,item);queue.push(item);pump();});
   };
   window.addEventListener('message',event=>{
     if(event.source!==window.parent||event.data?.type!=='streamlit:render')return;
     const args=event.data.args||{};
     if(!initialized){initialized=true;resolveBoot(args.bootstrap||{});const rebuild=document.getElementById('rebuild');if(rebuild){rebuild.disabled=true;rebuild.textContent='基线已完成';}const badge=document.querySelector('.local-badge');if(badge)badge.textContent='在线运行';observeHeight();}
     const reply=args.reply;
-    if(reply&&pending.has(reply.id)){const item=pending.get(reply.id);pending.delete(reply.id);current=null;item.resolve(response(reply));pump();}
+    if(reply&&pending.has(reply.id)){const item=pending.get(reply.id);pending.delete(reply.id);current=null;if(item.cacheUrl&&(!reply.status||reply.status===200))cache.set(item.cacheUrl,reply);item.resolve(response(reply));pump();}
   });
   post('streamlit:componentReady',{apiVersion:1});
 })();

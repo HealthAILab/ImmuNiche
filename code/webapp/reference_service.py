@@ -31,11 +31,18 @@ class ReferenceService:
         self.view['scores'] = json.loads(gzip.decompress(base64.b64decode((folder / 'prediction_scores.b64').read_text())))
         if len(self.view['scores']) != self.view['cells']:
             raise ValueError('Prediction scores and cells must align')
+        with gzip.open(ROOT / 'data/author_views/views.json.gz', 'rt', encoding='utf8') as stream:
+            saved = json.load(stream)
+        self.views = {mode: {**self.view, **view} for mode, view in saved['views'].items()}
+        self.plots = saved['plots']
+        for mode, view in self.views.items():
+            if len(view['labels']) != self.view['cells'] or view['mode'] != mode:
+                raise ValueError('Model views and input cells must align')
         self.xy = np.asarray(self.view['coords'])
         self.tree = cKDTree(self.xy)
 
     def validate(self, dataset, mode='recover', radius=50):
-        if dataset != self.view['id'] or mode != 'recover' or float(radius) != 50:
+        if dataset != self.view['id'] or mode not in self.views or float(radius) != 50:
             raise ValueError('请选择当前参考模型示例')
 
     def source(self, dataset):
@@ -45,7 +52,15 @@ class ReferenceService:
 
     def result(self, dataset, mode='recover', radius=50):
         self.validate(dataset, mode, radius)
-        return self.view
+        return self.views[mode]
+
+    def reference_composition(self, region=None):
+        rows = self.plots['spatial']['correspondence']
+        if region is not None:
+            rows = [row for row in rows if row['region'] == region]
+            if not rows:
+                raise ValueError('空间区域编号无效')
+        return dict(ready=True, interpretation='各空间区域内细胞的参考SE构成', regions=rows)
 
     def neighborhood(self, dataset, center, radius=50):
         self.validate(dataset, radius=radius)
@@ -79,18 +94,27 @@ class ReferenceService:
                 return get_assistant().chat(body)
             if url.path == '/api/official/run':
                 self.validate(body.get('dataset'), body.get('mode', 'recover'), body.get('radius', 50))
-                return dict(running=False, progress=100, message='已读取作者预训练模型结果', error=None)
+                return dict(running=False, progress=100, message='已读取作者模型计算结果', error=None)
+            if url.path == '/api/official/staining':
+                self.validate(body.get('dataset'), body.get('mode', 'spatial'), body.get('radius', 50))
+                mode = body.get('mode', 'spatial')
+                plot = self.plots[mode]
+                width = str(int(body.get('width', 500)))
+                if width not in plot['views']:
+                    raise ValueError('请选择200、500或1000 μm视野')
+                return {**plot, **plot['views'][width]}
             raise ValueError('此页面展示已完成的参考模型结果')
         if method != 'GET' or not url.path.startswith('/api/official/'):
             raise ValueError('请求无效')
         if route == 'health':
-            return dict(ready=True, message='作者预训练模型结果已就绪')
+            return dict(ready=True, message='空间区域与参考SE1–SE9计算结果已就绪')
         if route == 'samples':
             return [dict(id=self.view['id'], name='肠癌样本 2', source='public')]
         self.validate(dataset, mode, radius)
         if route == 'source': return self.public_source
-        if route == 'result': return self.view
-        if route == 'status': return dict(running=False, progress=100, message='参考模型识别完成', error=None)
+        if route == 'result': return self.result(dataset, mode, radius)
+        if route == 'staining': return self.plots[mode]
+        if route == 'status': return dict(running=False, progress=100, message='作者模型计算完成', error=None)
         if route == 'tissue': return self.tissue
         if route == 'neighbors': return self.neighborhood(dataset, params.get('cell', ['0'])[0], radius)
         if route == 'expression': return self.expression(dataset, params.get('gene', [''])[0])

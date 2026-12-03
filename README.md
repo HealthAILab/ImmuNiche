@@ -1,15 +1,18 @@
 # ImmuNiche
 
-Streamlit 入口现在直接使用 `code/webapp/static` 中的本地网页界面，配色、布局和交互由同一套 HTML/CSS/JavaScript 提供。
+在线示例展示 HumanColonCancerPatient2 的两套作者模型结果：
 
-修改本地网页后同步组件：
+- 空间区域：50 μm 邻域、100 μm 网格、SNF 融合与 Louvain 聚类，61,916 个细胞获得区域标签。
+- 参考生态型 SE1–SE9：作者固定权重恢复，36,087 个细胞获得参考 SE 标签。
+- 同一位置的 200、500、1000 μm 计算染色、区域内参考 SE 组成及智能体结果查询。
+
+在线版读取已完成的结果和作者 SpatialView 绘图；任意细胞定位与邻域浏览使用实际坐标。计算染色的三个视野对应固定示例选区。细胞类型、组织分区和肿瘤边界采用独立推断注释。
 
 ```bash
-python scripts/sync_local_ui.py
 streamlit run streamlit_app.py
 ```
 
-将源文件和生成的 `code/webapp/component` 一并提交到 GitHub 的 `main` 分支，Community Cloud 自动更新已绑定的应用。
+本地完成计算及绘图后，使用 `python scripts/sync_author_views.py` 导出到在线组件。发布入口为 `streamlit_reference.py`，界面在 `code/reference_ui`；API Key 通过 Streamlit Secrets 配置。
 
 免疫细胞状态、空间生态位分析与模型结果解读工作台。
 
