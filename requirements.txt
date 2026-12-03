@@ -7,3 +7,5 @@ plotly>=6.0,<7
 shapely>=2.0,<3
 scikit-image>=0.24,<1
 anndata>=0.10,<0.14
+
+# Release: SE-only abundance with seven-spot smoothing
