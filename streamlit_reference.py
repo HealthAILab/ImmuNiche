@@ -19,7 +19,7 @@ def service(release='paper-abundance-3'):
 
 @st.cache_resource(show_spinner=False)
 def assistant(key, release='paper-abundance-3'):
-    return OfficialAssistant(service(), Agent(key))
+    return OfficialAssistant(service(release), Agent(key))
 
 
 def main():
@@ -29,14 +29,14 @@ def main():
         key = str(st.secrets.get('DEEPSEEK_API_KEY', '') or st.secrets.get('deepseek', {}).get('api_key', '') or os.environ.get('DEEPSEEK_API_KEY', ''))
     except FileNotFoundError:
         key = os.environ.get('DEEPSEEK_API_KEY', '')
-    current = service()
+    current = service('paper-abundance-3')
     component = components.declare_component('immuniche_reference_v1', path=str(ROOT / 'code/reference_ui'))
     request = component(bootstrap={'/api/agent/status': {'configured': bool(key)}}, reply=st.session_state.get('reference_reply'), default=None, key='reference_view')
     if isinstance(request, dict) and request.get('id') and request['id'] != st.session_state.get('reference_processed'):
         try:
             if len(str(request)) > 262144:
                 raise ValueError('请求过长')
-            result = {'data': current.route(request, lambda: assistant(key))}
+            result = {'data': current.route(request, lambda: assistant(key, 'paper-abundance-3'))}
         except (ValueError, KeyError, TypeError, AgentError) as error:
             result = {'data': {'error': str(error)}, 'status': 400}
         except Exception:
