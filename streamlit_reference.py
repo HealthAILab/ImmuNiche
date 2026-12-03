@@ -13,12 +13,12 @@ from reference_transport import Agent, AgentError
 
 
 @st.cache_resource(show_spinner=False)
-def service():
+def service(release='author-views-2'):
     return ReferenceService()
 
 
 @st.cache_resource(show_spinner=False)
-def assistant(key):
+def assistant(key, release='author-views-2'):
     return OfficialAssistant(service(), Agent(key))
 
 
