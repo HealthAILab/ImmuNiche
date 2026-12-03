@@ -1,4 +1,5 @@
 import json
+import base64
 from pathlib import Path
 import sys
 import unittest
@@ -35,8 +36,9 @@ class AuthorViewTests(unittest.TestCase):
                 request = dict(method='POST', url='/api/official/staining', body=json.dumps(dict(dataset='crc2_official', mode=mode, width=width)))
                 selected = self.service.route(request, lambda: None)
                 self.assertEqual(selected['width'], width)
-                path = ROOT / 'code/reference_ui' / selected['architecture_url']
-                self.assertTrue(path.read_bytes().startswith(b'\x89PNG'))
+                image = selected['architecture_url']
+                self.assertTrue(image.startswith('data:image/png;base64,'))
+                self.assertTrue(base64.b64decode(image.split(',', 1)[1]).startswith(b'\x89PNG'))
 
     def test_agent_queries_real_region_reference_composition(self):
         assistant = OfficialAssistant(self.service, None)

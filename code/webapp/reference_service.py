@@ -62,6 +62,19 @@ class ReferenceService:
                 raise ValueError('空间区域编号无效')
         return dict(ready=True, interpretation='各空间区域内细胞的参考SE构成', regions=rows)
 
+    @lru_cache(maxsize=6)
+    def staining(self, mode, width=None):
+        plot = dict(self.plots[mode])
+        if width is not None:
+            if str(width) not in plot['views']:
+                raise ValueError('请选择200、500或1000 μm视野')
+            plot.update(plot['views'][str(width)])
+        plot.pop('views', None)
+        for key in ('architecture_url', 'abundance_url'):
+            path = ROOT / 'code/reference_ui' / plot[key]
+            plot[key] = 'data:image/png;base64,' + base64.b64encode(path.read_bytes()).decode()
+        return plot
+
     def neighborhood(self, dataset, center, radius=50):
         self.validate(dataset, radius=radius)
         center = int(center)
@@ -98,11 +111,7 @@ class ReferenceService:
             if url.path == '/api/official/staining':
                 self.validate(body.get('dataset'), body.get('mode', 'spatial'), body.get('radius', 50))
                 mode = body.get('mode', 'spatial')
-                plot = self.plots[mode]
-                width = str(int(body.get('width', 500)))
-                if width not in plot['views']:
-                    raise ValueError('请选择200、500或1000 μm视野')
-                return {**plot, **plot['views'][width]}
+                return self.staining(mode, int(body.get('width', 500)))
             raise ValueError('此页面展示已完成的参考模型结果')
         if method != 'GET' or not url.path.startswith('/api/official/'):
             raise ValueError('请求无效')
@@ -113,7 +122,7 @@ class ReferenceService:
         self.validate(dataset, mode, radius)
         if route == 'source': return self.public_source
         if route == 'result': return self.result(dataset, mode, radius)
-        if route == 'staining': return self.plots[mode]
+        if route == 'staining': return self.staining(mode)
         if route == 'status': return dict(running=False, progress=100, message='作者模型计算完成', error=None)
         if route == 'tissue': return self.tissue
         if route == 'neighbors': return self.neighborhood(dataset, params.get('cell', ['0'])[0], radius)
